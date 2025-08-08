@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rock • Paper • Scissors vs. HAM 🐱 (Compat Build)</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #fef7e6; font-family: "Comic Sans MS","Trebuchet MS",system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color: #2b2b2b; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px 16px 24px; text-align: center; }
+  h1 { margin: 12px 0 6px; font-size: clamp(24px, 3.5vw, 40px); }
+  p.sub { margin: 0 0 12px; font-size: clamp(14px, 2.2vw, 18px); }
+  #game { display: block; margin: 0 auto 10px; background: #fffdf7; border: 4px solid #ffa94d; border-radius: 16px; box-shadow: 0 6px 0 #ffcf94, 0 8px 20px rgba(0,0,0,0.08); }
+  .controls { display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)); gap: 12px; justify-items: center; margin: 10px auto 0; max-width: 720px; }
+  button.choice { width: 100%; font-size: clamp(20px, 2.6vw, 26px); border: 0; border-radius: 14px; padding: 14px 16px; background: #ffd8a8; box-shadow: 0 6px 0 #ffb35b; cursor: pointer; }
+  button.choice:active { transform: translateY(2px); box-shadow: 0 4px 0 #ffb35b; }
+  .row { margin: 12px auto 0; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  button.reset { font-size: 16px; padding: 10px 14px; border: 0; border-radius: 10px; background: #e7f5ff; box-shadow: 0 4px 0 #a5d8ff; cursor: pointer; }
+  .tiny { font-size: 13px; opacity: 0.8; }
+  .warn { color: #c92a2a; font-weight: bold; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Rock • Paper • Scissors vs. <span style="color:#ff7a00">HAM</span> 🐱</h1>
+  <p class="sub">Pick one! First to 5 points wins. (Keys: R, P, S)</p>
+  <canvas id="game" width="900" height="520" aria-label="Rock Paper Scissors game canvas"></canvas>
+  <div class="controls" role="group" aria-label="Your choices">
+    <button class="choice" data-pick="Rock">✊ Rock</button>
+    <button class="choice" data-pick="Paper">✋ Paper</button>
+    <button class="choice" data-pick="Scissors">✌️ Scissors</button>
+  </div>
+  <div class="row">
+    <button class="reset" id="resetBtn">Reset Game</button>
+    <div class="tiny" id="hint"></div>
+  </div>
+  <p class="tiny">If you see a yellow box with numbers but no cat, tell me your browser & device and we’ll fix it.</p>
+  <div id="err" class="warn"></div>
+</div>
+
+<script>
+'use strict';
+window.addEventListener('load', () => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const errorBox = document.getElementById('err');
+
+  if (!ctx) {
+    errorBox.textContent = "Canvas 2D not supported in this browser.";
+    return;
+  }
+
+  // Polyfill for ctx.ellipse on older browsers
+  if (typeof ctx.ellipse !== 'function') {
+    ctx.ellipse = function(x, y, rx, ry, rot, start, end, anticlockwise) {
+      this.save();
+      this.translate(x, y);
+      this.rotate(rot);
+      this.scale(rx, ry);
+      this.arc(0, 0, 1, start, end, anticlockwise);
+      this.restore();
+    };
+  }
+
+  const STATE = {
+    playerScore: 0,
+    hamScore: 0,
+    roundMsg: "Hi! I'm HAM. Let's play! 😺",
+    hamMood: "idle",
+    playerPick: null,
+    hamPick: null,
+    confetti: [],
+    gameOver: false,
+    countdown: 0,
+    disableInput: false,
+    t: 0,
+    blinkTimer: Math.random()*160 + 80
+  };
+
+  const EMOJI = { Rock: "✊", Paper: "✋", Scissors: "✌️" };
+  const TAUNTS = {
+    win: ["Me-ow! I won! 🥳", "Ham-tastic! 🐾", "Purrfect play! 😸", "Victory whiskers! 🎉"],
+    lose: ["You got me! 😼", "I'll get you next time! 🐾", "Meow-ouch! 💫", "Cat-napped my win! 💤"],
+    tie: ["Same-same! 🤝", "Twinsies! 😺😺", "Matchy match! 🌟", "Again! Again! 🔁"]
+  };
+  const HINTS = [
+    "Paper covers Rock, Scissors cut Paper, and Rock breaks Scissors!",
+    "Try pressing R, P, or S on your keyboard!",
+    "HAM loves fair play: he picks randomly.",
+    "First to 5 points wins the match!",
+    "Click Reset anytime to start fresh."
+  ];
+  const hintEl = document.getElementById('hint');
+  let hintIndex = 0;
+  function rotateHint(){ hintEl.textContent = HINTS[hintIndex % HINTS.length]; hintIndex++; }
+  rotateHint(); setInterval(rotateHint, 6000);
+
+  function addConfetti() {
+    for (let i = 0; i < 40; i++) {
+      STATE.confetti.push({
+        x: 160 + Math.random() * 380,
+        y: 110 + Math.random() * 60,
+        vx: (Math.random() - 0.5) * 2,
+        vy: -Math.random() * 3 - 2,
+        size: 4 + Math.random() * 3,
+        life: 60 + Math.random() * 40
+      });
+    }
+  }
+  function updateConfetti() {
+    STATE.confetti = STATE.confetti.filter(c => c.life > 0);
+    STATE.confetti.forEach(c => { c.life--; c.x += c.vx; c.y += c.vy; c.vy += 0.08; });
+  }
+  function drawConfetti() {
+    STATE.confetti.forEach(c => {
+      ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, c.life / 60));
+      ctx.fillStyle = ['#ffd43b','#ffa94d','#fab005','#a5d8ff','#ffa8a8','#b2f2bb'][Math.floor(Math.random()*6)];
+      ctx.fillRect(c.x, c.y, c.size, c.size); ctx.restore();
+    });
+  }
+
+  function hamRandomPick(){ return ["Rock","Paper","Scissors"][Math.floor(Math.random()*3)]; }
+  function decide(player, ham){
+    if (player === ham) return "tie";
+    if ((player==="Rock"&&ham==="Scissors")||(player==="Paper"&&ham==="Rock")||(player==="Scissors"&&ham==="Paper")) return "win";
+    return "lose";
+  }
+
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0,0,0,canvas.height);
+    g.addColorStop(0, "#fff4e6"); g.addColorStop(1, "#fff");
+    ctx.fillStyle = g; ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = "#fff0da"; ctx.fillRect(0, 360, canvas.width, 160);
+    ctx.fillStyle = "#ffd8a8"; ctx.fillRect(0, 0, canvas.width, 66);
+    ctx.fillStyle = "#2b2b2b"; ctx.font = "bold 28px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("Play against HAM the Orange Cat!", canvas.width/2, 42);
+
+    // Debug frame showing where HAM lives (helps verify drawing region)
+    ctx.strokeStyle = "rgba(255, 200, 0, 0.6)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(40, 40, 240, 260);
+  }
+
+  function drawSpeechBubble(x, y, w, h, text) {
+    ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#ffb35b"; ctx.lineWidth = 4;
+    roundRect(ctx, x, y, w, h, 18, true, true);
+    ctx.beginPath(); ctx.moveTo(x + 24, y + h - 6); ctx.lineTo(x + 64, y + h - 6); ctx.lineTo(x + 36, y + h + 22);
+    ctx.closePath(); ctx.fillStyle = "#ffffff"; ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#2b2b2b"; ctx.font = "20px Trebuchet MS, sans-serif"; ctx.textAlign = "left";
+    wrapText(text, x + 16, y + 34, w - 32, 24);
+  }
+
+  function wrapText(str, x, y, maxWidth, lineHeight) {
+    const words = String(str).split(' '); let line = '';
+    for (let n = 0; n < words.length; n++) {
+      const testLine = line + words[n] + ' '; const metrics = ctx.measureText(testLine);
+      if (metrics.width > maxWidth && n > 0) { ctx.fillText(line, x, y); line = words[n] + ' '; y += lineHeight; }
+      else { line = testLine; }
+    }
+    ctx.fillText(line, x, y);
+  }
+
+  function roundRect(ctx, x, y, w, h, r, fill, stroke) {
+    r = (typeof r === 'number') ? {tl:r,tr:r,br:r,bl:r} : Object.assign({tl:0,tr:0,br:0,bl:0}, r);
+    ctx.beginPath();
+    ctx.moveTo(x + r.tl, y); ctx.lineTo(x + w - r.tr, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r.tr);
+    ctx.lineTo(x + w, y + h - r.br); ctx.quadraticCurveTo(x + w, y + h, x + w - r.br, y + h);
+    ctx.lineTo(x + r.bl, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r.bl);
+    ctx.lineTo(x, y + r.tl); ctx.quadraticCurveTo(x, y, x + r.tl, y); ctx.closePath();
+    if (fill) ctx.fill(); if (stroke) ctx.stroke();
+  }
+
+  function drawHamCat(x, y, mood="idle") {
+    ctx.save();
+    const bob = Math.sin(STATE.t/40) * (mood === "thinking" ? 1.5 : 2.5);
+    ctx.translate(x, y + bob);
+
+    // shadow
+    ctx.fillStyle = "rgba(0,0,0,0.1)";
+    ctx.beginPath(); ctx.ellipse(90, 210, 90, 18, 0, 0, Math.PI*2); ctx.fill();
+
+    // tail sway
+    const tailSway = Math.sin(STATE.t/25) * (mood === "celebrate" ? 16 : 10);
+    ctx.strokeStyle = "#ff8b2a"; ctx.lineWidth = 12; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(160, 160); ctx.quadraticCurveTo(190, 120 + tailSway, 170, 90); ctx.stroke();
+
+    // body
+    ctx.fillStyle = "#ff9f45";
+    ctx.beginPath(); ctx.ellipse(90, 140, 90, 100, 0, 0, Math.PI*2); ctx.fill();
+
+    // paw tap
+    if (mood === "thinking") {
+      const up = Math.sin(STATE.t/8) > 0.4;
+      ctx.fillStyle = "#ff9f45"; ctx.beginPath();
+      ctx.ellipse(42, 200 + (up ? -6 : 0), 20, 16, 0, 0, Math.PI*2); ctx.fill();
+    }
+
+    // head tilt
+    ctx.save();
+    const tilt = (mood === "happy") ? 0.06 : (mood === "sad" ? -0.06 : 0);
+    ctx.translate(90, 70); ctx.rotate(tilt); ctx.translate(-90, -70);
+
+    // head
+    ctx.beginPath(); ctx.arc(90, 70, 56, 0, Math.PI*2); ctx.fillStyle = "#ff9f45"; ctx.fill();
+
+    // ears
+    const wiggle = Math.sin(STATE.t/12) * 1.5;
+    ctx.beginPath();
+    ctx.moveTo(50, 35 + wiggle); ctx.lineTo(68, 10 + wiggle); ctx.lineTo(76, 42 + wiggle); ctx.closePath();
+    ctx.moveTo(130,35 - wiggle); ctx.lineTo(112,10 - wiggle); ctx.lineTo(104,42 - wiggle); ctx.closePath();
+    ctx.fillStyle = "#ff8b2a"; ctx.fill();
+
+    // ear inner
+    ctx.fillStyle = "#ffd6a5";
+    ctx.beginPath();
+    ctx.moveTo(57, 34 + wiggle); ctx.lineTo(68, 16 + wiggle); ctx.lineTo(72, 36 + wiggle); ctx.closePath();
+    ctx.moveTo(123,34 - wiggle); ctx.lineTo(112,16 - wiggle); ctx.lineTo(108,36 - wiggle); ctx.closePath();
+    ctx.fill();
+
+    // stripes
+    ctx.strokeStyle = "#e67700"; ctx.lineWidth = 3;
+    [62,82,102,122].forEach(sx => { ctx.beginPath(); ctx.moveTo(sx, 48); ctx.lineTo(sx, 60); ctx.stroke(); });
+
+    // blink
+    STATE.blinkTimer--; let blink = false;
+    if (STATE.blinkTimer <= 0) { blink = true; if (STATE.blinkTimer < -6) STATE.blinkTimer = Math.random()*160 + 80; }
+    ctx.fillStyle = "#2b2b2b";
+    let eyeDY = 0; if (mood === "happy") eyeDY = -2; if (mood === "sad") eyeDY = 2;
+    if (!blink) { ctx.beginPath(); ctx.arc(72, 72 + eyeDY, 5, 0, Math.PI*2); ctx.fill();
+                  ctx.beginPath(); ctx.arc(108, 72 + eyeDY, 5, 0, Math.PI*2); ctx.fill(); }
+    else { ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(67, 72 + eyeDY); ctx.lineTo(77, 72 + eyeDY); ctx.stroke();
+           ctx.beginPath(); ctx.moveTo(103, 72 + eyeDY); ctx.lineTo(113, 72 + eyeDY); ctx.stroke(); }
+
+    // nose
+    ctx.fillStyle = "#ff6b6b"; ctx.beginPath(); ctx.moveTo(90, 84); ctx.lineTo(84, 92); ctx.lineTo(96, 92); ctx.closePath(); ctx.fill();
+
+    // mouth + whiskers
+    ctx.strokeStyle = "#2b2b2b"; ctx.lineWidth = 2; ctx.beginPath();
+    if (mood === "happy" || mood === "celebrate") { ctx.arc(90, 95, 10, 0, Math.PI, false); }
+    else if (mood === "sad") { ctx.arc(90, 105, 10, Math.PI, 0, false); }
+    else { ctx.moveTo(82, 98); ctx.lineTo(98, 98); }
+    ctx.stroke();
+    [[62,92],[62,98],[62,104]].forEach((p,i)=>{ ctx.beginPath(); ctx.moveTo(p[0],p[1]); ctx.lineTo(p[0]-18, p[1]-6+i*6); ctx.stroke(); });
+    [[118,92],[118,98],[118,104]].forEach((p,i)=>{ ctx.beginPath(); ctx.moveTo(p[0],p[1]); ctx.lineTo(p[0]+18, p[1]-6+i*6); ctx.stroke(); });
+
+    ctx.restore(); // head tilt
+    ctx.restore(); // translate
+  }
+
+  function drawScoreboard() {
+    ctx.fillStyle = "#2b2b2b"; ctx.font = "bold 24px Trebuchet MS, sans-serif";
+    ctx.textAlign = "left"; ctx.fillText(`You: ${STATE.playerScore}`, 20, 100);
+    ctx.textAlign = "right"; ctx.fillText(`HAM: ${STATE.hamScore}`, canvas.width - 20, 100);
+    ctx.textAlign = "center"; ctx.font = "20px Trebuchet MS, sans-serif";
+    const p = STATE.playerPick ? EMOJI[STATE.playerPick] + " " + STATE.playerPick : "—";
+    const h = STATE.hamPick ? EMOJI[STATE.hamPick] + " " + STATE.hamPick : "—";
+    ctx.fillText(`You picked: ${p}`, canvas.width/2, 420);
+    ctx.fillText(`HAM picked: ${h}`, canvas.width/2, 452);
+  }
+
+  function drawCountdown() {
+    if (STATE.countdown > 0) {
+      ctx.save(); ctx.globalAlpha = 0.92; ctx.fillStyle = "#fff0da";
+      roundRect(ctx, canvas.width/2 - 70, 170, 140, 90, 18, true, false);
+      ctx.fillStyle = "#2b2b2b"; ctx.textAlign = "center";
+      ctx.font = "bold 22px Trebuchet MS, sans-serif"; ctx.fillText("HAM thinks in...", canvas.width/2, 200);
+      ctx.font = "bold 44px Trebuchet MS, sans-serif"; ctx.fillText(String(STATE.countdown), canvas.width/2, 240);
+      ctx.restore();
+    }
+  }
+
+  function drawVersusBadge() {
+    ctx.save(); ctx.translate(canvas.width/2, 320);
+    ctx.fillStyle = "#ffec99"; roundRect(ctx, -120, -40, 240, 80, 20, true, false);
+    ctx.fillStyle = "#2b2b2b"; ctx.textAlign = "center";
+    ctx.font = "bold 26px Trebuchet MS, sans-serif"; ctx.fillText("ROCK • PAPER • SCISSORS", 0, -6);
+    ctx.font = "bold 18px Trebuchet MS, sans-serif"; ctx.fillText("First to 5 points wins!", 0, 22);
+    ctx.restore();
+  }
+
+  // Game flow
+  let countdownTimer = null;
+  function startCountdownThenHamMove() {
+    STATE.countdown = 3; STATE.hamMood = "thinking"; STATE.roundMsg = "Hmm... let me think... 🤔";
+    countdownTimer = setInterval(() => {
+      STATE.countdown--;
+      if (STATE.countdown <= 0) { clearInterval(countdownTimer); countdownTimer = null; hamMove(); }
+    }, 700);
+  }
+
+  function hamMove() {
+    STATE.hamPick = hamRandomPick();
+    const outcome = decide(STATE.playerPick, STATE.hamPick);
+    if (outcome === "win") { STATE.playerScore++; STATE.hamMood = "sad"; STATE.roundMsg = TAUNTS.lose[Math.floor(Math.random()*TAUNTS.lose.length)] + " You win this round!"; }
+    else if (outcome === "lose") { STATE.hamScore++; STATE.hamMood = "happy"; STATE.roundMsg = TAUNTS.win[Math.floor(Math.random()*TAUNTS.win.length)] + " HAM wins this round!"; }
+    else { STATE.hamMood = "idle"; STATE.roundMsg = TAUNTS.tie[Math.floor(Math.random()*TAUNTS.tie.length)] + " It's a tie."; }
+
+    if (STATE.playerScore >= 5 || STATE.hamScore >= 5) {
+      STATE.gameOver = true;
+      if (STATE.playerScore > STATE.hamScore) { STATE.hamMood = "sad"; STATE.roundMsg = "You won the match! 🎉 Great game!"; }
+      else { STATE.hamMood = "celebrate"; STATE.roundMsg = "HAM wins the match! 😺🎉 Well played!"; }
+      addConfetti();
+    }
+    STATE.disableInput = false;
+  }
+
+  function playRound(playerPick) {
+    if (STATE.gameOver || STATE.disableInput) return;
+    STATE.disableInput = true; STATE.playerPick = playerPick; STATE.hamPick = null; startCountdownThenHamMove();
+  }
+
+  function resetGame() {
+    STATE.playerScore = 0; STATE.hamScore = 0; STATE.roundMsg = "New game! Make your pick! 🐾";
+    STATE.hamMood = "idle"; STATE.playerPick = null; STATE.hamPick = null; STATE.confetti = [];
+    STATE.gameOver = false; STATE.countdown = 0; STATE.disableInput = false;
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  }
+
+  document.querySelectorAll('button.choice').forEach(btn => btn.addEventListener('click', () => playRound(btn.dataset.pick)));
+  document.getElementById('resetBtn').addEventListener('click', resetGame);
+  window.addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (k==='r') playRound("Rock"); if (k==='p') playRound("Paper"); if (k==='s') playRound("Scissors"); });
+
+  // Render loop with try/catch to surface errors
+  (function render(){
+    try {
+      STATE.t++;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      drawBackground();
+      drawHamCat(140, 140, STATE.hamMood);
+      drawSpeechBubble(260, 92, 600, 132, STATE.roundMsg);
+      drawScoreboard();
+      drawVersusBadge();
+      drawCountdown();
+      updateConfetti(); drawConfetti();
+    } catch (e) {
+      errorBox.textContent = "Render error: " + (e && e.message ? e.message : e);
+    }
+    requestAnimationFrame(render);
+  })();
+});
+</script>
+</body>
+</html>
