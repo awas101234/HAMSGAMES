@@ -3,33 +3,119 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>HAM's Game Corner 🐱</title>
+<title>HAM's Game Corner 🐱 — Auto List</title>
 <style>
   html, body { margin:0; height:100%; background:#fff8e7; font-family: "Trebuchet MS", system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:#2b2b2b; }
   .wrap { max-width: 920px; margin: 0 auto; padding: 24px 16px; text-align: center; }
   h1 { margin: 10px 0 6px; color: #e87f1e; font-size: clamp(28px, 4vw, 44px); }
-  p.sub { margin: 0 0 20px; opacity: .9; }
+  p.sub { margin: 0 0 16px; opacity: .9; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 10px; }
   a.card { display: block; text-decoration: none; color: inherit; background: #fff; border: 3px solid #ffd27f; border-radius: 14px; padding: 18px; box-shadow: 0 8px 0 #ffcf94, 0 10px 24px rgba(0,0,0,.06); }
   a.card:hover { transform: translateY(-2px); box-shadow: 0 10px 0 #ffcf94, 0 14px 28px rgba(0,0,0,.08); }
   .title { font-size: 20px; font-weight: bold; margin-bottom: 6px; }
   .desc { font-size: 15px; opacity: .9; }
+  .row { margin-top: 16px; }
+  input, button { font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 2px solid #ffd27f; }
+  button { background:#ffd27f; cursor:pointer; }
+  .note { font-size: 13px; opacity: .8; margin-top: 8px; }
 </style>
 </head>
 <body>
   <div class="wrap">
     <h1>HAM's Game Corner 🐱</h1>
-    <p class="sub">Pick a game to play in your browser. Works on iPad, laptop, or phone.</p>
-    <div class="grid">
-      <a class="card" href="ham_rps_canvas_fix.html">
-        <div class="title">🎯 Rock–Paper–Scissors vs HAM</div>
-        <div class="desc">Best to 5! Countdown and animated HAM.</div>
-      </a>
-      <a class="card" href="ham_snack_stack_premium.html">
-        <div class="title">🍣 HAM's Snack Stack — Premium</div>
-        <div class="desc">Catch snacks, dodge yucky stuff. Polished visuals and effects.</div>
-      </a>
+    <p class="sub">This menu auto-finds any <code>.html</code> games in your repo (no edits needed). Add a new game file → it appears here.</p>
+
+    <div id="cards" class="grid" aria-live="polite"></div>
+
+    <div class="row">
+      <details>
+        <summary>Having trouble? Set repo manually</summary>
+        <div style="margin-top:8px;">
+          <label>Owner&nbsp;<input id="owner" placeholder="your-username" /></label>
+          <label>Repo&nbsp;<input id="repo" placeholder="ham-games" /></label>
+          <button id="apply">Apply</button>
+          <div class="note">Tip: You normally don't need this — we auto-detect from the page URL.</div>
+        </div>
+      </details>
     </div>
   </div>
+
+<script>
+(async function(){
+  const cards = document.getElementById('cards');
+
+  function card(url, title, desc){
+    const a = document.createElement('a');
+    a.className = 'card'; a.href = url;
+    a.innerHTML = `<div class="title">${title}</div><div class="desc">${desc||'Open game'}</div>`;
+    return a;
+  }
+
+  function guessRepoFromURL(){
+    // Works for https://<owner>.github.io/<repo>/... pattern
+    const host = location.hostname;
+    const path = location.pathname.split('/').filter(Boolean);
+    if (host.endsWith('github.io')) {
+      const owner = host.split('.')[0];
+      const repo = path[0] || owner; // user site uses owner.github.io as repo name
+      return {owner, repo};
+    }
+    return null;
+  }
+
+  // Default titles for known files (optional niceties)
+  const friendly = {
+    "ham_rps_canvas_fix.html": {title: "🎯 Rock–Paper–Scissors vs HAM", desc: "Best to 5! Countdown + animated HAM."},
+    "ham_snack_stack_premium.html": {title: "🍣 HAM's Snack Stack — Premium", desc: "Catch snacks, dodge yucky stuff. Fancy visuals & effects."}
+  };
+
+  async function load(owner, repo){
+    cards.innerHTML = "<p>Loading games…</p>";
+    try {
+      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/`, {cache:'no-store'});
+      if (!res.ok) throw new Error('GitHub API error ' + res.status);
+      const data = await res.json();
+      cards.innerHTML = "";
+      // List all .html in root except index.html
+      const files = data
+        .filter(x => x.type === 'file' && /\.html?$/i.test(x.name) && !/^index\.html?$/i.test(x.name))
+        .sort((a,b)=>a.name.localeCompare(b.name));
+      if (!files.length) {
+        cards.innerHTML = "<p>No .html games found in the repo root. Upload a game file and refresh.</p>";
+        return;
+      }
+      files.forEach(f => {
+        const info = friendly[f.name] || {};
+        const title = info.title || `🎮 ${f.name.replace(/\.html?$/,'')}`;
+        const desc = info.desc || "Open game";
+        // Build relative URL for current site
+        const href = f.name; // relative link works on Pages
+        cards.appendChild(card(href, title, desc));
+      });
+    } catch (e) {
+      cards.innerHTML = "<p>Couldn't load file list automatically. You can still click these known games:</p>";
+      // Fallback: show links for common filenames
+      const known = ["ham_rps_canvas_fix.html", "ham_snack_stack_premium.html"];
+      known.forEach(name => {
+        cards.appendChild(card(name, friendly[name]?.title || name, friendly[name]?.desc));
+      });
+    }
+  }
+
+  // Auto-detect, then allow manual override
+  const guess = guessRepoFromURL();
+  const ownerInput = document.getElementById('owner');
+  const repoInput = document.getElementById('repo');
+  const applyBtn = document.getElementById('apply');
+  if (guess){ ownerInput.value = guess.owner; repoInput.value = guess.repo; }
+  applyBtn.addEventListener('click', ()=> load(ownerInput.value.trim(), repoInput.value.trim()));
+
+  if (guess) {
+    load(guess.owner, guess.repo);
+  } else {
+    cards.innerHTML = "<p>Enter your GitHub owner & repo above, then click Apply.</p>";
+  }
+})();
+</script>
 </body>
 </html>
